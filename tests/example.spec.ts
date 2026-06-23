@@ -7,10 +7,10 @@ const BASE_URL = 'https://www.bluemoonpizza.com';
 
 const pages = [
   '/',
-  '/menu',
-  '/locations',
-  '/testimonials-stories',
-  '/about',
+  '/menu/',
+  '/locations/',
+  '/testimonials-stories/',
+  '/about/',
 ];
 
 function safeFileName(urlPath: string) {
@@ -21,7 +21,6 @@ function safeFileName(urlPath: string) {
 
 test('export UI audit files', async ({ page }) => {
   const outputDir = path.join(process.cwd(), 'ui-audit-export');
-
   fs.mkdirSync(outputDir, { recursive: true });
 
   for (const pagePath of pages) {
@@ -37,9 +36,7 @@ test('export UI audit files', async ({ page }) => {
 
     await page.waitForTimeout(1000);
 
-    const bodyHtml = await page.locator('body').evaluate((body) => {
-      return body.outerHTML;
-    });
+    const bodyHtml = await page.locator('body').evaluate(body => body.outerHTML);
 
     fs.writeFileSync(
       path.join(outputDir, `${fileName}.body.html`),
@@ -48,57 +45,21 @@ test('export UI audit files', async ({ page }) => {
     );
 
     const auditData = await page.evaluate(() => {
-      const selector = [
-        'h1',
-        'h2',
-        'h3',
-        'h4',
-        'h5',
-        'h6',
-        'p',
-        'label',
-        'input',
-        'select',
-        'textarea',
-        'button',
-        'a',
-        '[role="button"]',
-      ].join(',');
-
-      const elements = Array.from(document.querySelectorAll(selector));
-
-      return elements.map((el, index) => {
+      function getElementInfo(el: Element) {
         const style = window.getComputedStyle(el);
         const rect = el.getBoundingClientRect();
 
         return {
-          index,
           tag: el.tagName.toLowerCase(),
           text: (el.textContent || '').trim().replace(/\s+/g, ' '),
-
           id: el.id || '',
-          className:
-            typeof el.className === 'string'
-              ? el.className
-              : '',
-
-          name: el.getAttribute('name') || '',
-          type: el.getAttribute('type') || '',
-          placeholder: el.getAttribute('placeholder') || '',
-          value: el.getAttribute('value') || '',
-          href: el.getAttribute('href') || '',
-          role: el.getAttribute('role') || '',
-          ariaLabel: el.getAttribute('aria-label') || '',
-          required: el.hasAttribute('required'),
-          disabled: el.hasAttribute('disabled'),
-
+          className: typeof el.className === 'string' ? el.className : '',
           position: {
             x: Math.round(rect.x),
             y: Math.round(rect.y),
             width: Math.round(rect.width),
             height: Math.round(rect.height),
           },
-
           styles: {
             fontFamily: style.fontFamily,
             fontSize: style.fontSize,
@@ -114,7 +75,71 @@ test('export UI audit files', async ({ page }) => {
             borderRadius: style.borderRadius,
           },
         };
+      }
+
+      function getLabelForField(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) {
+        if (el.labels && el.labels.length > 0) {
+          return Array.from(el.labels)
+            .map(label => label.textContent?.trim())
+            .filter(Boolean)
+            .join(' ');
+        }
+
+        if (el.id) {
+          const label = document.querySelector(`label[for="${el.id}"]`);
+          if (label) return label.textContent?.trim() || '';
+        }
+
+        const parentLabel = el.closest('label');
+        if (parentLabel) return parentLabel.textContent?.trim() || '';
+
+        return '';
+      }
+
+      const headings = Array.from(
+        document.querySelectorAll('h1,h2,h3,h4,h5,h6')
+      ).map(getElementInfo);
+
+      const fields = Array.from(
+        document.querySelectorAll('input,select,textarea')
+      ).map((el) => {
+        const field = el as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+        return {
+          ...getElementInfo(field),
+          label: getLabelForField(field),
+          name: field.getAttribute('name') || '',
+          type: field.getAttribute('type') || field.tagName.toLowerCase(),
+          placeholder: field.getAttribute('placeholder') || '',
+          value: field.getAttribute('value') || '',
+          required: field.hasAttribute('required'),
+          disabled: field.hasAttribute('disabled'),
+        };
       });
+
+      const buttons = Array.from(
+        document.querySelectorAll('button,input[type="button"],input[type="submit"],[role="button"]')
+      ).map((el) => ({
+        ...getElementInfo(el),
+        type: el.getAttribute('type') || '',
+        ariaLabel: el.getAttribute('aria-label') || '',
+      }));
+
+      const links = Array.from(
+        document.querySelectorAll('a')
+      )
+        .map((el) => ({
+          ...getElementInfo(el),
+          href: el.getAttribute('href') || '',
+          ariaLabel: el.getAttribute('aria-label') || '',
+        }))
+        .filter(link => link.text || link.ariaLabel || link.href);
+
+      return {
+        headings,
+        fields,
+        buttons,
+        links,
+      };
     });
 
     fs.writeFileSync(
@@ -124,7 +149,7 @@ test('export UI audit files', async ({ page }) => {
           url,
           pagePath,
           exportedAt: new Date().toISOString(),
-          elements: auditData,
+          ...auditData,
         },
         null,
         2
